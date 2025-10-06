@@ -28,6 +28,16 @@ const uint8_t GpsNEO6M::setRate5Hz[14] = {
     0xDE, 0x6A              // Checksum
 };
 
+// UBX command to enable SBAS
+const uint8_t GpsNEO6M::enableSBAS[16] = {
+    0xB5, 0x62,   // Sync chars
+    0x06, 0x16,   // CFG-SBAS
+    0x08, 0x00,   // Payload length
+    0x01, 0x03, 0x03, 0x00,   // Enable, corrections+integrity
+    0x00, 0x00, 0x00, 0x00,   // PRN mask (auto)
+    0x2A, 0xE6    // Checksum
+};
+
 // --------------------- Initialize GPS ---------------------
 void GpsNEO6M::begin() {
     gpsSerial.begin(GPS_BAUD, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
@@ -65,6 +75,28 @@ void GpsNEO6M::updateNMEA() {
         char c = gpsSerial.read();
         gpsNMEA.encode(c);     // NMEA parser
     }
+}
+
+void GpsNEO6M::echoAscii() {
+    while (gpsSerial.available()) {
+        char c = gpsSerial.read();
+        Serial.write(c);
+    }
+    
+}
+
+void GpsNEO6M::echoHex() {
+    while (gpsSerial.available()) {
+        uint8_t b = gpsSerial.read();
+        if (b < 0x10) Serial.print("0");  // Leading 0 for readability
+        Serial.print(b, HEX);
+        Serial.print(" ");
+    }
+    Serial.println();
+}
+
+bool GpsNEO6M::isUpdated() {
+    return gpsNMEA.location.isUpdated();
 }
 
 void GpsNEO6M::readData(float &lat, float &lon, int &time_h, int &time_m, int &time_s, int &hdop) {

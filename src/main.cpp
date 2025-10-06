@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "GpsNEO6M.h"
+#include <HardwareSerial.h>
 
 GpsNEO6M myGPS;
 
@@ -19,10 +20,17 @@ void setup() {
 
 void loop() {
 
-  myGPS.readData(lat, lon, time_h, time_m, time_s,hdop); 
+  myGPS.sendUBXCommand(myGPS.enableSBAS, sizeof(myGPS.enableSBAS));
+  delay(500); // Enable SBAS (WAAS/EGNOS)
+  myGPS.echoHex(); 
+
+  delay(1000);
+
+  //myGPS.readData(lat, lon, time_h, time_m, time_s,hdop); 
 
   //if (myGPS.isUpdated()) {
-    // New GPS data is available
+    // New GPS data is available 
+    /*
     if (!myGPS.error_flag){
       
       Serial.print(lat,6);
@@ -41,9 +49,8 @@ void loop() {
     } else {
       Serial.println("GPS error");
     }
+    */
   //}
-
-  delay(700);
 
 
 }

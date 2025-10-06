@@ -136,6 +136,8 @@ def getMercatorProjection(df):
     df["x"] = x
     df["y"] = y
 
+    df["real_x"], df["real_y"] = transformer.transform(9.235748, 39.226604)
+
     return df
 
 
@@ -144,12 +146,15 @@ def plotPrecision(df):
     mean_x = df["x"].mean()
     mean_y = df["y"].mean()
 
+    x_real = df["real_x"].iloc[0]
+    y_real = df["real_y"].iloc[0]
+
     std_x = df["x"].std()
     std_y = df["y"].std()
     drms = np.sqrt(std_x**2 + std_y**2)  # DRMS = 2D RMS error
 
     # Distance of each point from reference (in meters)
-    df["error_m"] = np.sqrt((df["x"] - mean_x) ** 2 + (df["y"] - mean_y) ** 2)
+    df["error_m"] = np.sqrt((df["x"] - x_real) ** 2 + (df["y"] - y_real) ** 2)
 
     # CEP50 = median error
     cep50 = np.percentile(df["error_m"], 50)
@@ -163,11 +168,12 @@ def plotPrecision(df):
 
     # Plot center point
     ax.scatter(mean_x, mean_y, c="red", marker="x", s=100, label="Mean position")
+    ax.scatter(x_real, y_real, c="blue", marker="x", s=100, label="Ground truth")
 
     # Draw radial circles (1, 2, 5, 10 m)
     for r in [1, 2, 5, 10]:
         circle = plt.Circle(
-            (mean_x, mean_y), r, color="gray", fill=False, linestyle="--", alpha=0.7
+            (x_real, y_real), r, color="gray", fill=False, linestyle="--", alpha=0.7
         )
         ax.add_artist(circle)
         ax.text(mean_x + r, mean_y, f"{r} m", fontsize=8, va="bottom", ha="left")
@@ -186,8 +192,8 @@ def plotPrecision(df):
     # Equal aspect ratio (so circles look round)
     ax.set_aspect("equal", "box")
 
-    ax.set_xlim(mean_x - 3, mean_x + 3)
-    ax.set_ylim(mean_y - 3, mean_y + 3)
+    # ax.set_xlim(mean_x - 3, mean_x + 3)
+    # ax.set_ylim(mean_y - 3, mean_y + 3)
 
     ax.set_xlabel("X (m)")
     ax.set_ylabel("Y (m)")
@@ -195,3 +201,18 @@ def plotPrecision(df):
     ax.legend()
 
     plt.show()
+
+
+def checksumCalculator(message):
+    """
+    Compute UBX checksum (Fletcher-8) for given message bytes.
+    Expects input as Class+ID+Length+Payload (no sync bytes).
+    Returns (CK_A, CK_B).
+    """
+    ck_a, ck_b = 0, 0
+    for b in message:
+        ck_a = (ck_a + b) & 0xFF
+        ck_b = (ck_b + ck_a) & 0xFF
+
+    print(f"Checksum: {ck_a:02X} {ck_b:02X}")
+    return ck_a, ck_b

@@ -36,15 +36,21 @@ public:
     
     // Functions 
     void begin();               // Initialize the GPS module (UBX + NMEA)
-    bool isUpdated() { return gpsNMEA.location.isUpdated(); } // True if new GPS data is available
     void readData(float &lat, float &lon, int &time_h, int &time_m, int &time_s, int &hdop);         // Read current GPS data from both UBX and NMEA
+    void echoHex();
+    void echoAscii();              // Echo raw NMEA data to Serial Monitor for debugging
+    bool isUBX() { return false; } // True if using UBX protocol (false = NMEA)
+    bool isUpdated();
+    void sendUBXCommand(const uint8_t *cmd, uint8_t len);
+
+    static const uint8_t enableSBAS[16];
 
 private:
     SFE_UBLOX_GNSS gpsUBX;                  // UBX parser
     HardwareSerial &gpsSerial = Serial2;
     TinyGPSPlus gpsNMEA;        // NMEA parser
     void updateNMEA();          // Read bytes from GPS and feed both parsers
-    void sendUBXCommand(const uint8_t *cmd, uint8_t len);
+    //void sendUBXCommand(const uint8_t *cmd, uint8_t len);
 
     // Commands to change GPS rate
     static const uint8_t setRate1Hz[14];
