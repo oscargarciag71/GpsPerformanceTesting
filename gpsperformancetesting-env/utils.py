@@ -21,22 +21,32 @@ def getSerialData(destination="data/gps_data.csv"):
         ser.reset_input_buffer()  # Clear any junk data from boot/reset
 
         start_time = datetime.now()
-        end_time = start_time + timedelta(seconds=360)
+        end_time = start_time + timedelta(seconds=10)
         print("Collecting GPS data 5 seconfds... Press Ctrl+C to stop early.")
 
         while datetime.now() < end_time:
             line = ser.readline().decode(errors="ignore").strip()
             try:
-                lat, lon, time_str, hdop = line.split(",")
-                lat, lon, hdop = float(lat), float(lon), float(hdop)
+                uspd, uhdg, nspd, nhdg, lat, lon, time_str = line.split(",")
+                uspd, uhdg, nspd, nhdg, lat, lon = (
+                    float(uspd),
+                    float(uhdg),
+                    float(nspd),
+                    float(nhdg),
+                    float(lat),
+                    float(lon),
+                )
                 time_val = datetime.strptime(time_str, "%H:%M:%S").time()
-                print(f"{lat},{lon},{time_val},{hdop}")
+                print(f"{lat},{lon},{time_val}")
                 data.append(
                     {
                         "latitude": lat,
                         "longitude": lon,
+                        "uspd": uspd,
+                        "uhdg": uhdg,
+                        "nspd": nspd,
+                        "nhdg": nhdg,
                         "time": time_val,
-                        "hdop": hdop,
                     }
                 )
 
