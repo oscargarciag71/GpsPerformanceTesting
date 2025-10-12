@@ -2,6 +2,7 @@ import serial
 import pandas as pd
 from datetime import datetime
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 import numpy as np
 from pyproj import Transformer
 from datetime import datetime, timedelta
@@ -21,20 +22,21 @@ def getSerialData(destination="data/gps_data.csv"):
         ser.reset_input_buffer()  # Clear any junk data from boot/reset
 
         start_time = datetime.now()
-        end_time = start_time + timedelta(seconds=10)
+        end_time = start_time + timedelta(seconds=630)
         print("Collecting GPS data 5 seconfds... Press Ctrl+C to stop early.")
 
         while datetime.now() < end_time:
             line = ser.readline().decode(errors="ignore").strip()
             try:
-                uspd, uhdg, nspd, nhdg, lat, lon, time_str = line.split(",")
-                uspd, uhdg, nspd, nhdg, lat, lon = (
+                uspd, uhdg, nspd, nhdg, lat, lon, time_str, hdop = line.split(",")
+                uspd, uhdg, nspd, nhdg, lat, lon, hdop = (
                     float(uspd),
                     float(uhdg),
                     float(nspd),
                     float(nhdg),
                     float(lat),
                     float(lon),
+                    float(hdop),
                 )
                 time_val = datetime.strptime(time_str, "%H:%M:%S").time()
                 print(f"{lat},{lon},{time_val}")
@@ -47,6 +49,7 @@ def getSerialData(destination="data/gps_data.csv"):
                         "nspd": nspd,
                         "nhdg": nhdg,
                         "time": time_val,
+                        "hdop": hdop,
                     }
                 )
 
@@ -124,7 +127,7 @@ def loadData(file_path):
     Loads the recorded CSV file into a pandas DataFrame.
     Assumes the CSV has columns: latitude, longitude, time, hdop.
     """
-    return pd.read_csv(file_path, parse_dates=["time"])
+    return pd.read_csv(file_path)
 
 
 def getMercatorProjection(df):
@@ -226,3 +229,178 @@ def checksumCalculator(message):
 
     print(f"Checksum: {ck_a:02X} {ck_b:02X}")
     return ck_a, ck_b
+
+
+def plotTime(df):
+    # Rename variables for convenience
+    df = df.rename(
+        columns={
+            "uspd": "Doppler speed",
+            "uhdg": "Doppler heading",
+            "nspd": "nspd",
+            "nhdg": "nhdg",
+            "time": "time",
+        }
+    )
+
+    # Make dictionary for axis labels
+    units = {
+        "Doppler speed": "knots",
+        "Doppler heading": "°",
+    }
+
+    # Convert time to datetime
+    df["time"] = pd.to_datetime(df["time"], format="%H:%M:%S")
+    variables = ["Doppler speed", "Doppler heading"]
+
+    # Filter out the first 30 seconds to avoid startup anomalies
+    start_time = df["time"].min()
+    df = df[df["time"] >= start_time + pd.Timedelta(seconds=30)]
+
+    # Compute speed and heading in Mercator projection
+    mean_lat = df["latitude"].mean()
+    mean_lon = df["longitude"].mean()
+    transformer = Transformer.from_crs(
+        "epsg:4326",  # WGS84
+        f"+proj=tmerc +lat_0={mean_lat} +lon_0={mean_lon} +k=1 +x_0=0 +y_0=0 +datum=WGS84",
+        always_xy=True,
+    )
+    x, y = transformer.transform(df["longitude"].values, df["latitude"].values)
+    df["x"] = x
+    df["y"] = y
+
+    df["dx"] = df["x"].diff()
+    df["dy"] = df["y"].diff()
+    df["dt"] = df["time"].diff().dt.total_seconds()
+    df["Mercator speed"] = (
+        np.sqrt(df["dx"] ** 2 + df["dy"] ** 2) / df["dt"] * 1.94384
+    )  # m/s to knots
+    df["Mercator heading"] = np.degrees(np.arctan2(df["dx"], df["dy"])) % 360
+    variables.extend(["Mercator speed", "Mercator heading"])
+    units["Mercator speed"] = "knots"
+    units["Mercator heading"] = "°"
+    df = df.dropna().reset_index(drop=True)
+
+    # Calculate ground truth speed and heading as difference between first and last point
+    total_time = (
+        df["time"].iloc[-1] - df["time"].iloc[0]
+    ).total_seconds() / 3600  # in hours
+    total_distance = (
+        np.sqrt(
+            (df["x"].iloc[-1] - df["x"].iloc[0]) ** 2
+            + (df["y"].iloc[-1] - df["y"].iloc[0]) ** 2
+        )
+        * 1
+        / 1852
+    )
+    ground_truth_speed = total_distance / total_time if total_time > 0 else 0
+    ground_truth_heading = (
+        np.degrees(
+            np.arctan2(
+                df["x"].iloc[-1] - df["x"].iloc[0], df["y"].iloc[-1] - df["y"].iloc[0]
+            )
+        )
+        % 360
+    )
+
+    # Compute exponential moving average (EMA)
+    span = 10  # smoothing factor
+    for var in variables:
+        df[f"{var}_ema"] = df[var].ewm(span=span, adjust=False).mean()
+
+        # Split variables
+    speed_vars = [var for var in variables if "speed" in var.lower()]
+    heading_vars = [var for var in variables if "heading" in var.lower()]
+
+    # --- Plot speeds ---
+    fig, axes = plt.subplots(
+        len(speed_vars), 1, figsize=(10, 4 * len(speed_vars)), sharex=True
+    )
+    if len(speed_vars) == 1:
+        axes = [axes]  # make iterable
+
+    for ax, var in zip(axes, speed_vars):
+        unit = units.get(var, "")
+        ax.plot(df["time"], df[var], marker="o", label=var, alpha=0.8)
+        ax.plot(
+            df["time"],
+            df[f"{var}_ema"],
+            color="blue",
+            label=f"{var} (EMA, span={span})",
+        )
+        mean_val = df[var].mean()
+        std_val = df[var].std()
+        mean_val_ema = df[f"{var}_ema"].mean()
+        std_val_ema = df[f"{var}_ema"].std()
+        ax.axhline(mean_val, color="r", linestyle="--", label=f"Mean = {mean_val:.2f}")
+        ax.text(
+            0.02,
+            0.02,
+            f"Mean = {mean_val:.2f} {unit}\nStd = {std_val:.2f} {unit}\n"
+            f"EMA Mean = {mean_val_ema:.2f} {unit}\nEMA Std = {std_val_ema:.2f} {unit}",
+            transform=ax.transAxes,
+            fontsize=12,
+            color="black",
+            ha="left",
+            va="bottom",
+        )
+        ax.axhline(
+            ground_truth_speed,
+            color="green",
+            linestyle=":",
+            label=f"Ground Truth Speed = {ground_truth_speed:.2f} {unit}",
+        )
+        ax.set_ylabel(f"{var} [{unit}]")
+        ax.legend(loc="upper right")
+        ax.grid(True)
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M:%S"))
+
+    axes[-1].set_xlabel("Time")
+    plt.tight_layout()
+    plt.show()
+
+    # --- Plot headings ---
+    fig, axes = plt.subplots(
+        len(heading_vars), 1, figsize=(10, 4 * len(heading_vars)), sharex=True
+    )
+    if len(heading_vars) == 1:
+        axes = [axes]
+
+    for ax, var in zip(axes, heading_vars):
+        unit = units.get(var, "")
+        ax.plot(df["time"], df[var], marker="o", label=var)
+        ax.plot(
+            df["time"],
+            df[f"{var}_ema"],
+            color="blue",
+            label=f"{var} (EMA, span={span})",
+        )
+        mean_val = df[var].mean()
+        std_val = df[var].std()
+        mean_val_ema = df[f"{var}_ema"].mean()
+        std_val_ema = df[f"{var}_ema"].std()
+        ax.axhline(mean_val, color="r", linestyle="--", label=f"Mean = {mean_val:.2f}")
+        ax.text(
+            0.02,
+            0.02,
+            f"Mean = {mean_val:.2f} {unit}\nStd = {std_val:.2f} {unit}\n"
+            f"EMA Mean = {mean_val_ema:.2f} {unit}\nEMA Std = {std_val_ema:.2f} {unit}",
+            transform=ax.transAxes,
+            fontsize=12,
+            color="black",
+            ha="left",
+            va="bottom",
+        )
+        ax.axhline(
+            ground_truth_heading,
+            color="green",
+            linestyle=":",
+            label=f"Ground Truth Heading = {ground_truth_heading:.2f} {unit}",
+        )
+        ax.set_ylabel(f"{var} [{unit}]")
+        ax.legend(loc="upper right")
+        ax.grid(True)
+
+    axes[-1].set_xlabel("Time")
+    plt.tight_layout()
+    plt.show()

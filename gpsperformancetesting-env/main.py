@@ -1,4 +1,5 @@
 import utils
+import matplotlib.pyplot as plt
 
 
 message = (
@@ -10,10 +11,12 @@ message = (
     0x12,
     0x02,
 )
-#utils.checksumCalculator(message)
-#ground_truth = (39.226667, 9.235804)
-utils.getSerialData("data/Neo6m_data_without_sbas.csv")
-# df = utils.loadData("data/Neo6m_data_with_sbas.csv")
+# utils.checksumCalculator(message)
+# ground_truth = (39.226667, 9.235804)
+# utils.getSerialData("data/Neo6m_data_with_sbas.csv")
+df = utils.loadData("data/Neo6m_data_with_sbas.csv")
 # df = utils.getMercatorProjection(df)
 # utils.plotPrecision(df)
 # print(df["hdop"])
+
+utils.plotTime(df)
